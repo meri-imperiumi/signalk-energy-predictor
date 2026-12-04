@@ -375,9 +375,12 @@ test.describe("Shutdown", () => {
     });
 
     // stop() has its own async work (matrix save), so give it time to
-    // settle: it must still be pending, held by the in-flight cycle
-    const deadline = Date.now() + 200;
-    while (!stopped && Date.now() < deadline) {
+    // settle: it must still be pending, held by the in-flight cycle.
+    // Poll a bounded number of event-loop turns rather than comparing
+    // against Date.now(): a wall-clock deadline never expires under a
+    // frozen clock (as any test freezing Date would hang here), and the
+    // assertion only needs stop() to have had a fair chance to settle.
+    for (let i = 0; i < 20 && !stopped; i++) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     assert.equal(

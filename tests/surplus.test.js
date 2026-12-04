@@ -110,18 +110,34 @@ function setSoC(app, soc) {
 const FROZEN_NOW = new Date("2026-06-21T11:00:00Z").getTime();
 
 /**
- * Freezes Date.now for the duration of `fn`, restoring it afterwards.
+ * Freezes the clock for the duration of `fn`, restoring it afterwards.
  * The prediction engine uses `new Date(Date.now())` as its start time and
  * matches forecast points within 30 min, so the forecast must start at the
- * frozen now.
+ * frozen now. Both the Date constructor (no-arg `new Date()`) and
+ * `Date.now()` must read the frozen instant — patching Date.now alone
+ * leaves any no-arg `new Date()` in production code reading the real
+ * wall clock, silently reintroducing time-of-day/season dependence (see
+ * the longer rationale on withDaytimeNow in load-profile.test.js).
  */
 function withFrozenNow(fn) {
-  const realNow = Date.now;
+  const RealDate = Date;
+  // Must be a real function (not an arrow) so `new Date()` works in
+  // production code under test: arrow functions have no [[Construct]].
+  function FakeDate(...args) {
+    if (args.length === 0) return new RealDate(FROZEN_NOW);
+    return new RealDate(...args);
+  }
+  FakeDate.now = () => FROZEN_NOW;
+  FakeDate.parse = RealDate.parse;
+  FakeDate.UTC = RealDate.UTC;
+  FakeDate.prototype = RealDate.prototype;
+  Object.setPrototypeOf(FakeDate, RealDate);
+  globalThis.Date = FakeDate;
   Date.now = () => FROZEN_NOW;
   try {
     return fn();
   } finally {
-    Date.now = realNow;
+    globalThis.Date = RealDate;
   }
 }
 
