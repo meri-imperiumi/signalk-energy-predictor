@@ -186,6 +186,13 @@ function buildPluginSchema() {
         },
         default: DEFAULT_HOUSE_LOAD_PATHS,
       },
+      houseLoadIncludesCharging: {
+        type: "boolean",
+        title: "DC Load Already Accounts for Charging",
+        description:
+          "Enable when House Load Paths already account for all charging sources, such as DCSystemAggregator output. Wind/hydro power will not be added again during live learning or history replay. Rebuild the load profile after changing this setting",
+        default: false,
+      },
       acPowerPaths: {
         type: "array",
         title: "AC Power Paths",

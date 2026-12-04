@@ -1418,9 +1418,12 @@ async function populateFromHistory({
   // Adding them back reconstructs gross house consumption for the bins.
   // Alternator is excluded: it only produces while motoring, and those
   // samples are gated as engine-running before reaching the bins anyway.
-  const uncountedChargingPaths = generators
-    .filter((g) => g.type === "wind" || g.type === "hydro")
-    .map((g) => g.powerPath);
+  const uncountedChargingPaths =
+    config.houseLoadIncludesCharging === true
+      ? []
+      : generators
+          .filter((g) => g.type === "wind" || g.type === "hydro")
+          .map((g) => g.powerPath);
 
   const loadProfileStats = replayLoadProfile({
     loadProfile,

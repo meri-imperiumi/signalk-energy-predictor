@@ -3417,6 +3417,7 @@ module.exports = (app) => {
         acPowerPaths: getAcPowerPaths(config.acPowerPaths),
         // DC house load paths for the load profile's DC bins
         houseLoadPaths: getHouseLoadPaths(config.houseLoadPaths),
+        houseLoadIncludesCharging: config.houseLoadIncludesCharging,
         // Optional polar speed model (refreshed each prediction cycle
         // from the active `polars` resource; null when unavailable)
         getPolarModel: () => polarModel,

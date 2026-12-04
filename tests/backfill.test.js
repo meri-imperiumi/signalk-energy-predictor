@@ -1278,11 +1278,12 @@ test.describe("recordings gap-fill", () => {
 });
 
 test.describe("populateFromHistory", () => {
-  test("full flow: matrices, generator stats, samples written", async () => {
+  async function testPopulate(houseLoadIncludesCharging) {
     const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "bf-pop-"));
     const store = openStore(dataDir);
     try {
       const config = {
+        houseLoadIncludesCharging,
         battery: {
           socPath: "electrical.batteries.house.capacity.stateOfCharge",
         },
@@ -1390,6 +1391,9 @@ test.describe("populateFromHistory", () => {
       assert.ok(result.loadProfile.ingested > 0);
       const lpFile = path.join(dataDir, "load-profile.json");
       const persistedLp = JSON.parse(await fs.readFile(lpFile, "utf8"));
+      for (const bin of Object.values(persistedLp.bins)) {
+        assert.strictEqual(bin.dcEma, houseLoadIncludesCharging ? 60 : 80);
+      }
       assert.ok(
         Object.keys(persistedLp.bins).length > 0,
         "load-profile.json should contain learned bins",
@@ -1398,7 +1402,12 @@ test.describe("populateFromHistory", () => {
       store.close();
       await fs.rm(dataDir, { recursive: true, force: true });
     }
-  });
+  }
+
+  for (const includesCharging of [undefined, false, true]) {
+    test(`full flow with calculated DC load: ${includesCharging}`, () =>
+      testPopulate(includesCharging));
+  }
 
   test("fresh: true wipes existing matrices and rebuilds from scratch", async () => {
     const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "bf-fresh-"));

@@ -1099,6 +1099,7 @@ class PredictionEngine {
     getPolarModel,
     acPowerPaths,
     houseLoadPaths,
+    houseLoadIncludesCharging,
   }) {
     this.battery = battery;
     // Config thresholds come from the schema in knots (sailor-friendly).
@@ -1189,6 +1190,7 @@ class PredictionEngine {
     // dcPower reading by default, overridable for boats without a Venus
     // device (issue #7). Readings from all paths are summed.
     this.houseLoadPaths = getHouseLoadPaths(houseLoadPaths);
+    this.houseLoadIncludesCharging = houseLoadIncludesCharging === true;
     this.lastPrediction = [];
     /** Raw (pre-WPF) forecast from the last run, for publishing raw values */
     this.lastRawForecast = [];
@@ -1227,6 +1229,7 @@ class PredictionEngine {
    * @returns {number} Total uncounted charging output in watts
    */
   uncountedChargingW() {
+    if (this.houseLoadIncludesCharging) return 0;
     let w = 0;
     for (const gen of this.mechanicalGenerators) {
       // Hydro and wind charge via the battery shunt but Venus doesn't add

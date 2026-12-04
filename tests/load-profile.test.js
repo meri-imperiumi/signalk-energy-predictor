@@ -706,7 +706,7 @@ test.describe("PredictionEngine.updateLoadProfile gross consumption", () => {
   // through the shunt but is NOT added back by Venus, so it understates real
   // consumption. updateLoadProfile must add wind/hydro back to reconstruct
   // gross house load before feeding the load-profile bins.
-  function makeEngine(pathValues) {
+  function makeEngine(pathValues, options = {}) {
     const { PredictionEngine } = require("../plugin/prediction.js");
     const app = {
       debug() {},
@@ -731,6 +731,7 @@ test.describe("PredictionEngine.updateLoadProfile gross consumption", () => {
       getEfficiency: () => 0.7,
       getSelfPath: (p) => app.getSelfPath(p),
       app,
+      ...options,
     });
   }
 
@@ -775,6 +776,31 @@ test.describe("PredictionEngine.updateLoadProfile gross consumption", () => {
       globalThis.Date = RealDate;
       Date.now = realNow;
     }
+  }
+
+  for (const includesCharging of [undefined, false, true]) {
+    test(`calculated DC load accounting: ${includesCharging}`, () => {
+      withDaytimeNow(() => {
+        const values = new Map([
+          ["electrical.dcsystem.1024.power", 60],
+          ["electrical.inverters.main.acPower", 100],
+          ["electrical.chargers.wind.power", 40],
+          ["electrical.chargers.hydrogenerator.power", 20],
+          ["navigation.state", "anchored"],
+          ["navigation.position", { latitude: -18.86, longitude: -159.8 }],
+        ]);
+        const engine = makeEngine(values, {
+          houseLoadPaths: ["electrical.dcsystem.1024.power"],
+          acPowerPaths: ["electrical.inverters.main.acPower"],
+          houseLoadIncludesCharging: includesCharging,
+        });
+        engine.updateLoadProfile();
+        const bin = engine.loadProfile.bins.get("at-rest:day");
+        assert.strictEqual(bin.dcEma, includesCharging ? 60 : 120);
+        assert.strictEqual(bin.acEma, 100);
+        assert.strictEqual(engine.mechanicalGenerators.length, 2);
+      });
+    });
   }
 
   test("adds wind charging back to a negative dcPower reading", () => {
