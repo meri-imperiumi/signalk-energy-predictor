@@ -82,6 +82,42 @@ function makeForecastWithGusts(gustKnots, windKnots) {
   }));
 }
 
+// The solar-yield model gates each forecast hour only by sun-above-horizon
+// (theoreticalPower), so the Wh a fixed array yields within the 24 h
+// prediction horizon is daylight-hours × capacity × GHI/1000. At the test
+// boat's Helsinki latitude that swings from ~17 daylight hours in July to
+// ~6 in December — which made any test asserting "solar fills the battery"
+// seasonally flaky: it passed in summer and failed every winter (the
+// 6 h × 420 W ≈ 2520 Wh couldn't lift 4800 Wh of battery from SoC 0.3 to
+// full, while July's ~17 h × 420 W ≈ 7140 Wh could). The same wall-clock
+// dependence needs freezing here as in load-profile.test.js's
+// withDaytimeNow: both `new Date()` (the Date% primordial, not
+// Date.now-driven) and `Date.now()` must read the frozen instant.
+const DAYTIME_NOW = new Date("2024-07-15T10:00:00Z").getTime();
+function withDaytimeNow(fn) {
+  const RealDate = Date;
+  // Must be a real function (not an arrow) so `new Date()` works in
+  // production code under test: arrow functions have no [[Construct]].
+  function FakeDate(...args) {
+    if (args.length === 0) return new RealDate(DAYTIME_NOW);
+    return new RealDate(...args);
+  }
+  FakeDate.now = () => DAYTIME_NOW;
+  FakeDate.parse = RealDate.parse;
+  FakeDate.UTC = RealDate.UTC;
+  FakeDate.prototype = RealDate.prototype;
+  Object.setPrototypeOf(FakeDate, RealDate);
+  const realNow = Date.now;
+  globalThis.Date = FakeDate;
+  Date.now = () => DAYTIME_NOW;
+  try {
+    return fn();
+  } finally {
+    globalThis.Date = RealDate;
+    Date.now = realNow;
+  }
+}
+
 test.describe("Deployment recommendations: FLINsail", () => {
   test("stows FLINsail when underway (sailing)", () => {
     const engine = makePredictionEngine({
@@ -311,49 +347,58 @@ test.describe("Deployment recommendations: wind generators", () => {
   });
 
   test("stows wind generator when solar already fills the battery", () => {
-    // Wind is deployable and within range, but a solar array alone is
-    // projected to fill the battery over the horizon — deploying the
-    // wind gen adds no useful energy, so recommend stow to save the
-    // crew a deck trip.
-    const app = makeFakeApp();
-    app.setSelfPath("navigation.position", {
-      latitude: 60,
-      longitude: 18,
+    // Freeze to a July instant: at the Helsinki latitude below, a real
+    // December clock leaves only ~6 sunlit hours in the 24 h horizon and
+    // solar can no longer fill the battery, breaking the test's own
+    // precondition every winter (see withDaytimeNow above).
+    withDaytimeNow(() => {
+      // Wind is deployable and within range, but a solar array alone is
+      // projected to fill the battery over the horizon — deploying the
+      // wind gen adds no useful energy, so recommend stow to save the
+      // crew a deck trip.
+      const app = makeFakeApp();
+      app.setSelfPath("navigation.position", {
+        latitude: 60,
+        longitude: 18,
+      });
+      const engine = makePredictionEngine({
+        app,
+        solarArrays: [
+          {
+            id: "solar",
+            type: "fixed",
+            capacityWp: 1200,
+            // No azimuth/tilt tracking needed for the yield model
+          },
+        ],
+        generators: [
+          {
+            id: "windgen",
+            type: "wind",
+            deployable: true,
+            maxWindKnots: 30,
+            powerPath: "electrical.windgen.power",
+            manufacturerCurve: "5,10,10,50,15,100,20,150,25,200,30,250",
+          },
+        ],
+        navState: "moored",
+      });
+      // Start from a low-ish SoC so there's headroom to fill.
+      app.setSelfPath(
+        "electrical.batteries.house.capacity.stateOfCharge",
+        0.3,
+      );
+      engine.runPrediction(makeForecastWithGusts(15, 12));
+      assert.ok(
+        engine.wouldSolarFillBattery(),
+        "test preconditions: solar alone should fill the battery",
+      );
+      const rec = engine
+        .getDeploymentRecommendations()
+        .find((r) => r.id === "windgen");
+      assert.strictEqual(rec.recommendedState, "stowed");
+      assert.match(rec.reason, /solar already sufficient/);
     });
-    const engine = makePredictionEngine({
-      app,
-      solarArrays: [
-        {
-          id: "solar",
-          type: "fixed",
-          capacityWp: 1200,
-          // No azimuth/tilt tracking needed for the yield model
-        },
-      ],
-      generators: [
-        {
-          id: "windgen",
-          type: "wind",
-          deployable: true,
-          maxWindKnots: 30,
-          powerPath: "electrical.windgen.power",
-          manufacturerCurve: "5,10,10,50,15,100,20,150,25,200,30,250",
-        },
-      ],
-      navState: "moored",
-    });
-    // Start from a low-ish SoC so there's headroom to fill.
-    app.setSelfPath("electrical.batteries.house.capacity.stateOfCharge", 0.3);
-    engine.runPrediction(makeForecastWithGusts(15, 12));
-    assert.ok(
-      engine.wouldSolarFillBattery(),
-      "test preconditions: solar alone should fill the battery",
-    );
-    const rec = engine
-      .getDeploymentRecommendations()
-      .find((r) => r.id === "windgen");
-    assert.strictEqual(rec.recommendedState, "stowed");
-    assert.match(rec.reason, /solar already sufficient/);
   });
 
   test("stows wind generator when wind too low", () => {
